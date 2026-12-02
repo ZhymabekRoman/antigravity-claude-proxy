@@ -928,9 +928,15 @@ app.post('/v1/messages', async (req, res) => {
         // (default Gemini 4 Hydrogen), overriding the session model, a strata/custom upstream and subagent routing.
         const compactCfg = config.compactRouting || {};
         if (compactCfg.enabled !== false && /^gemini-/i.test(compactCfg.model || '') && isCompactRequest(messages)) {
-            logger.info(`[API] 🗜️ Compaction request detected: ${requestedModel} -> ${compactCfg.model}`);
-            requestedModel = compactCfg.model;
-            targetUpstream = null;
+            // A session that runs on Strata compacts on Strata too (set compactRouting.keepOnStrata=false to override).
+            const compactSessionUpstream = targetUpstream || findUpstreamForModel(requestedModel);
+            if (compactCfg.keepOnStrata !== false && compactSessionUpstream?.name === 'strata') {
+                logger.info(`[API] 🗜️ Compaction request detected on a Strata session: keeping it on Strata (${requestedModel})`);
+            } else {
+                logger.info(`[API] 🗜️ Compaction request detected: ${requestedModel} -> ${compactCfg.model}`);
+                requestedModel = compactCfg.model;
+                targetUpstream = null;
+            }
         }
 
         // 2. Dynamic Upstream Provider Check (e.g. Strata for strata*/swift*, CheaperInference for GLM / Qwen / etc.)

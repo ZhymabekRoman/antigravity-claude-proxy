@@ -23,10 +23,10 @@ export const MODEL_HYDROGEN_XHIGH = 'gemini-4-hydrogen-xhigh';
  * @returns {string}
  */
 export function getFilterFallback38Model(model) {
-    const m = (model || '').toLowerCase();
-    if (m.endsWith('-low') || m === 'flash-low') return 'gemini-3.8-flash-low';
-    if (m.endsWith('-medium') || m.endsWith('-med') || m === 'flash-med' || m === 'flash-medium') return 'gemini-3.8-flash-medium';
-    return 'gemini-3.8-flash-high';
+    // Google only serves 3.8 Flash as the single "-tiered" model; "gemini-3.8-flash-{low,medium,high}" answer
+    // 404 NOT_FOUND upstream (verified by direct calls). The effort level comes from the request's thinking
+    // config, not from the model name, so every tier maps to the same upstream model.
+    return 'gemini-3.8-flash-tiered';
 }
 export function isFlashCandidate(model) {
     if (!model || typeof model !== 'string') return false;
