@@ -28,6 +28,9 @@ function deepMerge(target, source) {
     return output;
 }
 
+// This proxy serves configured upstreams without using Antigravity credentials.
+export const ANTIGRAVITY_ACCESS_ENABLED = false;
+
 // Default config
 const DEFAULT_CONFIG = {
     apiKey: '',
@@ -85,6 +88,7 @@ const DEFAULT_CONFIG = {
         maxPromptTokens: 900000              // Skip fallback when prompt is larger than Copilot's window (verified >530k tokens on the bridge)
         // Model is hardcoded to fusion-standard (see providers/copilot-fallback.js)
     },
+    additionalFallbackModels: [], // Ordered { upstream, model } entries after Copilot and Strata.
     upstreams: {
         // Directly selectable Copilot upstream: model "copilot/claude-opus-5.5" -> "claude-opus-5.5"
         copilot: {

@@ -10,6 +10,7 @@
  */
 
 import { Agent, ProxyAgent, setGlobalDispatcher, fetch as undiciFetch } from 'undici';
+import { ANTIGRAVITY_ACCESS_ENABLED } from '../config.js';
 import { logger } from './logger.js';
 
 const WARMUP_ENDPOINTS = [
@@ -57,7 +58,7 @@ export function initHttpTransport() {
     logger.info('[Transport] ⚡ HTTP Persistent Keep-Alive pool active (TCP_NODELAY enabled, 120s keepAlive)');
 
     // Start background socket warmer
-    startConnectionWarmer();
+    if (ANTIGRAVITY_ACCESS_ENABLED) startConnectionWarmer();
 }
 
 /**

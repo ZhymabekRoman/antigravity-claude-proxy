@@ -10,6 +10,7 @@ import {
     TOKEN_REFRESH_INTERVAL_MS,
     ANTIGRAVITY_AUTH_PORT
 } from '../constants.js';
+import { ANTIGRAVITY_ACCESS_ENABLED } from '../config.js';
 import { getAuthStatus } from './database.js';
 import { logger } from '../utils/logger.js';
 
@@ -94,6 +95,7 @@ function needsRefresh() {
  * Get the current OAuth token (with caching)
  */
 export async function getToken() {
+    if (!ANTIGRAVITY_ACCESS_ENABLED) throw new Error('Antigravity credential access is disabled');
     if (needsRefresh()) {
         const data = await getTokenData();
         cachedToken = data.apiKey;

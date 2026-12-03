@@ -111,20 +111,32 @@ export function getStrataFallbackConfig() {
     return up;
 }
 
-/**
- * Is any last-resort backend currently usable at all (Strata enabled, or Copilot enabled and not marked down)?
- * When none is, failing fast (circuit open) only produces instant 500s, so the breaker must not short-circuit.
- */
-export function hasAnyLastResort() {
-    return !!getStrataFallbackConfig() || (!!getCopilotFallbackConfig() && !isCopilotMarkedDown());
+function getAdditionalFallbackModels() {
+    if (!Array.isArray(config.additionalFallbackModels)) return [];
+    return config.additionalFallbackModels.flatMap(entry => {
+        const { upstream, model } = entry || {};
+        const provider = config.upstreams?.[upstream];
+        if (!provider?.baseUrl || provider.enabled === false || typeof model !== 'string' || !model.trim()) return [];
+        return [{ name: upstream, model, provider: { ...provider, targetModel: model } }];
+    });
 }
 
 /**
- * Is ANY last-resort backend (Copilot or Strata) usable for this Google-path error?
+ * Is any last-resort backend currently usable at all?
+ * When none is, failing fast (circuit open) only produces instant 500s, so the breaker must not short-circuit.
+ */
+export function hasAnyLastResort() {
+    return !!getStrataFallbackConfig() || (!!getCopilotFallbackConfig() && !isCopilotMarkedDown()) ||
+        getAdditionalFallbackModels().length > 0;
+}
+
+/**
+ * Is any last-resort backend usable for this Google-path error?
  */
 export function hasLastResortFallback(request, error) {
     if (!isFallbackWorthyError(error)) return false;
-    return (shouldFallbackToCopilot(error) && canFallbackToCopilot(request)) || !!getStrataFallbackConfig();
+    return (shouldFallbackToCopilot(error) && canFallbackToCopilot(request)) || !!getStrataFallbackConfig() ||
+        getAdditionalFallbackModels().length > 0;
 }
 
 /**
@@ -329,7 +341,7 @@ export function assertStrataFallbackAllowed(request) {
 export function _strataInflight() { return strataFallbackInflight; }
 
 /**
- * Last-resort chain (streaming): Copilot -> Strata. A backend is skipped/abandoned only if it fails
+ * Streaming last-resort chain. A backend is skipped/abandoned only if it fails
  * BEFORE yielding its first event (headers not yet sent); the original Google error is rethrown if all fail.
  * @param {Object} request - Anthropic request (original)
  * @param {Error} cause - Google-path error that triggered the fallback
@@ -357,6 +369,14 @@ export async function* streamLastResortChain(request, cause, sessionKey = null) 
                     strataFallbackInflight--;
                 }
             }
+        });
+    }
+
+    for (const { name, model, provider } of getAdditionalFallbackModels()) {
+        steps.push({
+            name,
+            toModel: `${name}:${model}`,
+            run: () => streamAnthropicPassThrough(sanitizeForCopilot(request, model), provider)
         });
     }
 
@@ -391,10 +411,11 @@ export async function* streamLastResortChain(request, cause, sessionKey = null) 
 }
 
 /**
- * Last-resort chain (non-streaming): Copilot -> Strata.
+ * Non-streaming last-resort chain.
  */
 export async function sendLastResortChain(request, cause, sessionKey = null) {
     const reason = String(cause?.message || cause).slice(0, 80);
+    let overflowErr = null;
     if (shouldFallbackToCopilot(cause) && canFallbackToCopilot(request)) {
         try {
             const r = await sendCopilotFallback(request, cause);
@@ -424,13 +445,20 @@ export async function sendLastResortChain(request, cause, sessionKey = null) {
             telemetry.recordFallback({ type: 'strata_fallback', reason, fromModel: request.model, toModel: `strata:${target}`, sessionKey });
             return r;
         } catch (err) {
-            const overflow = toPromptTooLongError(err);
-            if (overflow) {
-                logger.warn(`[FALLBACK] 📏 Prompt exceeds Strata's window -> returning auto-compact error: ${overflow.message}`);
-                throw overflow;
-            }
-            throw cause;
+            overflowErr = toPromptTooLongError(err);
         }
     }
-    throw cause;
+    for (const { name, model, provider } of getAdditionalFallbackModels()) {
+        if (isClientAborted(request)) throw cause;
+        try {
+            const response = await sendAnthropicPassThrough(sanitizeForCopilot(request, model), provider);
+            sessionRouter.recordServedBy(sessionKey, name);
+            telemetry.recordFallback({ type: `${name}_fallback`, reason, fromModel: request.model, toModel: `${name}:${model}`, sessionKey });
+            return response;
+        } catch (err) {
+            overflowErr = toPromptTooLongError(err) || overflowErr;
+            logger.warn(`[FALLBACK][${name.toUpperCase()}] ❌ ${String(err?.message || err).slice(0, 160)}`);
+        }
+    }
+    throw overflowErr || cause;
 }

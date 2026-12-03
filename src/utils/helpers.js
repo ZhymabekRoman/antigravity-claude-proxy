@@ -2,7 +2,7 @@ import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import path from 'path';
 import { Agent, setGlobalDispatcher } from 'undici';
-import { config } from '../config.js';
+import { config, ANTIGRAVITY_ACCESS_ENABLED } from '../config.js';
 import { logger } from './logger.js';
 
 // High-performance connection pool with HTTP keep-alive for Google APIs
@@ -211,6 +211,9 @@ const FETCH_TIMEOUT_MS = config.fetchTimeoutMs || 720_000; // 12 minutes
 
 export async function throttledFetch(url, options) {
     const urlStr = typeof url === 'string' ? url : url?.toString?.() || '';
+    if (!ANTIGRAVITY_ACCESS_ENABLED && /(^|\.)googleapis\.com$/.test(new URL(urlStr).hostname)) {
+        throw new Error('Google transport is disabled in this proxy');
+    }
     const isCloudCodeAiEndpoint = urlStr.includes('cloudcode-pa.googleapis.com') && (urlStr.includes('streamGenerateContent') || urlStr.includes('generateContent'));
 
     // Strip internal x-account-key before sending to upstream (not a real API header)

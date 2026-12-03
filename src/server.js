@@ -25,7 +25,7 @@ import { sendMessage, sendMessageStream, listModels, getModelQuotas, getSubscrip
 import { sessionRouter } from './cloudcode/session-manager.js';
 import { findUpstreamForModel, streamCustomUpstream, sendCustomUpstream, isSubagentRequest, getSubagentUpstream, getViaGeminiModel } from './providers/router.js';
 import { mountWebUI } from './webui/index.js';
-import { config } from './config.js';
+import { config, ANTIGRAVITY_ACCESS_ENABLED } from './config.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -73,7 +73,7 @@ let initPromise = null;
  * Ensure account manager is initialized (with race condition protection)
  */
 async function ensureInitialized() {
-    if (isInitialized) return;
+    if (!ANTIGRAVITY_ACCESS_ENABLED || isInitialized) return;
 
     // If initialization is already in progress, wait for it
     if (initPromise) return initPromise;
@@ -839,6 +839,12 @@ app.post('/refresh-token', async (req, res) => {
  * List models endpoint (OpenAI-compatible format)
  */
 app.get('/v1/models', async (req, res) => {
+    if (!ANTIGRAVITY_ACCESS_ENABLED) {
+        const models = Object.values(config.upstreams || {})
+            .filter(up => up.enabled !== false && up.models?.length && up.targetModel)
+            .map(up => ({ id: up.targetModel, object: 'model' }));
+        return res.json({ object: 'list', data: models });
+    }
     try {
         await ensureInitialized();
         const { account } = accountManager.selectAccount();
@@ -1081,6 +1087,11 @@ app.post('/v1/messages', async (req, res) => {
                     });
                 }
             }
+        }
+        if (!ANTIGRAVITY_ACCESS_ENABLED) {
+            return res.status(400).json({ type: 'error', error: {
+                type: 'invalid_request_error', message: 'No configured upstream matches this model. Antigravity routing is disabled.'
+            } });
         }
         const sessionKey = extractSessionKey(req.body);
         // Strip Claude Code context suffix like "[1m]" if present
